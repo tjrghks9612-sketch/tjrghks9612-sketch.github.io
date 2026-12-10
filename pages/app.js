@@ -182,6 +182,32 @@
     return (bytes / (1024 * 1024 * 1024)).toFixed(2) + " GB";
   }
 
+  function pad2(n) {
+    return n < 10 ? "0" + n : String(n);
+  }
+
+  function formatRelativeTime(iso) {
+    if (!iso) return { label: "", full: "" };
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return { label: "", full: "" };
+    var full =
+      d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()) +
+      " " + pad2(d.getHours()) + ":" + pad2(d.getMinutes());
+    var diffSec = Math.floor((Date.now() - d.getTime()) / 1000);
+    if (diffSec < 60) return { label: "방금", full: full };
+    var diffMin = Math.floor(diffSec / 60);
+    if (diffMin < 60) return { label: diffMin + "분 전", full: full };
+    var diffHr = Math.floor(diffMin / 60);
+    if (diffHr < 24) return { label: diffHr + "시간 전", full: full };
+    var diffDay = Math.floor(diffHr / 24);
+    if (diffDay < 14) return { label: diffDay + "일 전", full: full };
+    var now = new Date();
+    var shortDate = d.getFullYear() === now.getFullYear()
+      ? pad2(d.getMonth() + 1) + "-" + pad2(d.getDate())
+      : d.getFullYear() + "-" + pad2(d.getMonth() + 1);
+    return { label: shortDate, full: full };
+  }
+
   function shortAssetName(name) {
     var m = name.match(/-v[\d.]+-(.+?)(?:-win-x64)?\.zip$/i);
     return m ? m[1] : name;
@@ -725,6 +751,10 @@
 
     var lockHtml = repo.private ? ICON_LOCK_SM : "";
     var tagHtml = rel ? '<span class="row-tag">' + escapeHtml(rel.tag) + "</span>" : "";
+    var pushed = formatRelativeTime(repo.pushed_at);
+    var timeHtml = pushed.label
+      ? '<time class="row-time" datetime="' + escapeHtml(repo.pushed_at) + '" title="최근 업데이트 ' + escapeHtml(pushed.full) + '">' + escapeHtml(pushed.label) + "</time>"
+      : "";
 
     var sizeHtml = "";
     var btnHtml = "";
@@ -777,7 +807,7 @@
     return (
       '<li class="row' + (isOpen ? " is-open" : "") + (isSelected ? " is-selected" : "") + '" data-idx="' + idx + '" data-repo="' + nameEsc + '">' +
       '<div class="row-line">' +
-      '<div class="row-id">' + lockHtml + '<span class="row-name">' + nameEsc + "</span>" + tagHtml + "</div>" +
+      '<div class="row-id">' + lockHtml + '<span class="row-name">' + nameEsc + "</span>" + tagHtml + timeHtml + "</div>" +
       '<div class="row-end">' + sizeHtml + btnHtml + "</div>" +
       progressHtml +
       "</div>" +

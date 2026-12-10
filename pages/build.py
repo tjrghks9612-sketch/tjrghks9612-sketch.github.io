@@ -163,6 +163,19 @@ def fetch_public_catalog(owner: str, token: str | None) -> dict[str, Any]:
     }
 
 
+def format_pushed_at(value: str | None) -> tuple[str, str]:
+    if not value:
+        return "", ""
+    dt = parse_iso(value)
+    if dt == datetime.min.replace(tzinfo=timezone.utc):
+        return "", ""
+    kst = dt.astimezone(KST)
+    now = datetime.now(KST)
+    full = kst.strftime("%Y-%m-%d %H:%M")
+    short = kst.strftime("%m-%d") if kst.year == now.year else kst.strftime("%Y-%m")
+    return short, full
+
+
 def render_static_fallback_rows(catalog: dict[str, Any]) -> str:
     """Pre-render static 1-line rows directly into HTML so downloads work even without JS."""
     rows: list[str] = []
@@ -170,6 +183,13 @@ def render_static_fallback_rows(catalog: dict[str, Any]) -> str:
         name = html.escape(repo["name"])
         rel = repo.get("release")
         tag_html = f'<span class="row-tag">{html.escape(rel["tag"])}</span>' if rel else ""
+        pushed_short, pushed_full = format_pushed_at(repo.get("pushed_at"))
+        time_html = (
+            f'<time class="row-time" datetime="{html.escape(repo.get("pushed_at") or "", quote=True)}" '
+            f'title="최근 업데이트 {html.escape(pushed_full, quote=True)}">{html.escape(pushed_short)}</time>'
+            if pushed_short
+            else ""
+        )
 
         if rel and rel.get("assets"):
             first = rel["assets"][0]
@@ -187,7 +207,7 @@ def render_static_fallback_rows(catalog: dict[str, Any]) -> str:
 
         rows.append(
             f'        <li class="row"><div class="row-line">'
-            f'<div class="row-id"><span class="row-name">{name}</span>{tag_html}</div>'
+            f'<div class="row-id"><span class="row-name">{name}</span>{tag_html}{time_html}</div>'
             f'<div class="row-end">{size_html}{btn_html}</div>'
             f"</div></li>"
         )
@@ -642,9 +662,23 @@ def render_html(catalog: dict[str, Any]) -> str:
     .row-tag {{
       font-family: var(--font-mono);
       font-size: 12px;
-      color: var(--ink-3);
+      color: var(--ink-2);
       font-variant-numeric: tabular-nums;
       flex-shrink: 0;
+    }}
+
+    .row-time {{
+      font-size: 12px;
+      color: var(--ink-3);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }}
+
+    .row-tag + .row-time::before {{
+      content: "·";
+      margin-right: 8px;
+      opacity: 0.6;
     }}
 
     .row-lock {{
