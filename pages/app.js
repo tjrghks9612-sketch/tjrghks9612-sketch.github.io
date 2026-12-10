@@ -1,8 +1,9 @@
-/* Zero-dependency GitHub Projects Download Hub runtime + pure-JS PKZIP writer */
+/* Zero-dependency GitHub Projects Download Workbench + pure-JS PKZIP writer */
 (function () {
   "use strict";
 
   var STORAGE_KEY = "gh_hub_pat_session";
+  var THEME_KEY = "hub_theme";
   var API_BASE = "https://api.github.com";
   var MAX_CONCURRENCY = 8;
 
@@ -79,10 +80,6 @@
     return new Uint8Array(out);
   }
 
-  /**
-   * Build a standard PKZIP 2.0 archive (UTF-8 filenames + optional deflate-raw).
-   * entries: Array<{ path: string, bytes: Uint8Array }>
-   */
   function buildZipBlob(entries) {
     if (entries.length > 65535) {
       return Promise.reject(new Error("파일 수가 65,535개를 초과하여 브라우저 ZIP으로 묶을 수 없습니다."));
@@ -151,13 +148,12 @@
         var it = items[i];
         var nameLen = it.nameBytes.length;
 
-        // Local file header (30 bytes + filename)
         var lfh = new ArrayBuffer(30);
         var lv = new DataView(lfh);
         lv.setUint32(0, 0x04034b50, true);
-        lv.setUint16(4, 20, true);          // version needed: 2.0
-        lv.setUint16(6, 0x0800, true);      // UTF-8 filename flag
-        lv.setUint16(8, it.method, true);   // 0=store, 8=deflate
+        lv.setUint16(4, 20, true);
+        lv.setUint16(6, 0x0800, true);
+        lv.setUint16(8, it.method, true);
         lv.setUint16(10, now.dosTime, true);
         lv.setUint16(12, now.dosDate, true);
         lv.setUint32(14, it.crc, true);
@@ -168,13 +164,12 @@
 
         localParts.push(new Uint8Array(lfh), it.nameBytes, it.data);
 
-        // Central directory header (46 bytes + filename)
         var cdh = new ArrayBuffer(46);
         var cv = new DataView(cdh);
         cv.setUint32(0, 0x02014b50, true);
-        cv.setUint16(4, 20, true);          // version made by
-        cv.setUint16(6, 20, true);          // version needed
-        cv.setUint16(8, 0x0800, true);      // UTF-8 filename flag
+        cv.setUint16(4, 20, true);
+        cv.setUint16(6, 20, true);
+        cv.setUint16(8, 0x0800, true);
         cv.setUint16(10, it.method, true);
         cv.setUint16(12, now.dosTime, true);
         cv.setUint16(14, now.dosDate, true);
@@ -182,19 +177,18 @@
         cv.setUint32(20, it.compressedSize, true);
         cv.setUint32(24, it.uncompressedSize, true);
         cv.setUint16(28, nameLen, true);
-        cv.setUint16(30, 0, true);          // extra len
-        cv.setUint16(32, 0, true);          // comment len
-        cv.setUint16(34, 0, true);          // disk number
-        cv.setUint16(36, 0, true);          // internal attr
-        cv.setUint32(38, 0, true);          // external attr
-        cv.setUint32(42, offset, true);     // local header offset
+        cv.setUint16(30, 0, true);
+        cv.setUint16(32, 0, true);
+        cv.setUint16(34, 0, true);
+        cv.setUint16(36, 0, true);
+        cv.setUint32(38, 0, true);
+        cv.setUint32(42, offset, true);
 
         centralParts.push(new Uint8Array(cdh), it.nameBytes);
         offset += 30 + nameLen + it.compressedSize;
         centralSize += 46 + nameLen;
       }
 
-      // End of central directory (22 bytes)
       var eocd = new ArrayBuffer(22);
       var ev = new DataView(eocd);
       ev.setUint32(0, 0x06054b50, true);
@@ -211,17 +205,14 @@
     });
   }
 
-  // Expose ZIP builder for automated integrity tests in Node/headless browsers
   if (typeof window !== "undefined") {
     window.__hubBuildZipBlob = buildZipBlob;
   }
-
-  // If loaded in non-DOM test environment, stop before DOM wiring
   if (typeof document === "undefined") {
     return;
   }
 
-  // --- Utility helpers ---
+  // --- Utilities ---
   function escapeSel(str) {
     if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {
       return CSS.escape(str);
@@ -297,38 +288,44 @@
     }, 30000);
   }
 
-  // --- GitHub API helpers (CORS-safe headers only) ---
+  // --- Unified 16px stroke-1.5 Lucide-style icons ---
+  function svg(paths, cls) {
+    return (
+      '<svg class="icon' + (cls ? " " + cls : "") + '" viewBox="0 0 16 16" width="16" height="16" fill="none" ' +
+      'stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      paths + "</svg>"
+    );
+  }
+
+  var ICON_DL = svg('<path d="M8 2.5v7.5"/><path d="M4.75 7.25 8 10.5l3.25-3.25"/><path d="M2.75 13h10.5"/>');
+  var ICON_COPY = svg('<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V3.75A1.25 1.25 0 0 0 9.25 2.5h-5.5A1.25 1.25 0 0 0 2.5 3.75v5.5A1.25 1.25 0 0 0 3.75 10.5H5.5"/>', "icon-copy");
+  var ICON_CHECK = svg('<path d="M3.25 8.5 6.5 11.75 12.75 4.75"/>', "icon-check");
+  var ICON_CHEVRON = svg('<path d="M4.5 6.25 8 9.75l3.5-3.5"/>', "icon-chevron");
+  var ICON_EXT = svg('<path d="M6.5 3.5H3.75A1.25 1.25 0 0 0 2.5 4.75v7.5A1.25 1.25 0 0 0 3.75 13.5h7.5a1.25 1.25 0 0 0 1.25-1.25V9.5"/><path d="M9.5 2.5h4v4"/><path d="M7.5 8.5l6-6"/>');
+  var ICON_GRID = svg('<rect x="2.25" y="2.25" width="4.75" height="4.75" rx="1"/><rect x="9" y="2.25" width="4.75" height="4.75" rx="1"/><rect x="2.25" y="9" width="4.75" height="4.75" rx="1"/><rect x="9" y="9" width="4.75" height="4.75" rx="1"/>');
+  var ICON_PKG = svg('<path d="M8 2 13.5 5v6L8 14 2.5 11V5L8 2z"/><path d="M2.5 5 8 8l5.5-3"/><path d="M8 8v6"/>');
+  var ICON_GLOBE = svg('<circle cx="8" cy="8" r="5.75"/><path d="M2.5 8h11"/><path d="M8 2.25a8.5 8.5 0 0 1 0 11.5 8.5 8.5 0 0 1 0-11.5z"/>');
+  var ICON_LOCK = svg('<rect x="3.25" y="7.25" width="9.5" height="6.5" rx="1.5"/><path d="M5.5 7.25V5.25a2.5 2.5 0 0 1 5 0v2"/>');
+  var ICON_SUN = '<circle cx="8" cy="8" r="3.25"/><path d="M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.6 3.6l1.05 1.05M11.35 11.35l1.05 1.05M12.4 3.6l-1.05 1.05M4.65 11.35 3.6 12.4"/>';
+  var ICON_MOON = '<path d="M13.25 9.85A5.5 5.5 0 0 1 6.15 2.75a5.75 5.75 0 1 0 7.1 7.1z"/>';
+
+  // --- GitHub API ---
   function apiFetch(pathOrUrl, token, options) {
     var opts = options || {};
     var url = pathOrUrl.indexOf("https://") === 0 ? pathOrUrl : API_BASE + pathOrUrl;
-    var headers = {
-      Accept: opts.accept || "application/vnd.github+json",
-    };
-    if (token) {
-      headers.Authorization = "Bearer " + token;
-    }
-    return fetch(url, {
-      method: "GET",
-      headers: headers,
-      signal: opts.signal,
-    }).then(function (resp) {
+    var headers = { Accept: opts.accept || "application/vnd.github+json" };
+    if (token) headers.Authorization = "Bearer " + token;
+    return fetch(url, { method: "GET", headers: headers, signal: opts.signal }).then(function (resp) {
       if (!resp.ok) {
-        return resp
-          .text()
-          .catch(function () {
-            return "";
-          })
-          .then(function (body) {
-            var err = new Error("HTTP " + resp.status);
-            err.status = resp.status;
-            err.body = body;
-            throw err;
-          });
+        return resp.text().catch(function () { return ""; }).then(function (body) {
+          var err = new Error("HTTP " + resp.status);
+          err.status = resp.status;
+          err.body = body;
+          throw err;
+        });
       }
       if (opts.raw) {
-        return resp.arrayBuffer().then(function (ab) {
-          return new Uint8Array(ab);
-        });
+        return resp.arrayBuffer().then(function (ab) { return new Uint8Array(ab); });
       }
       return resp.json();
     });
@@ -341,11 +338,8 @@
       { signal: signal }
     ).then(function (treeData) {
       if (!treeData.truncated) {
-        return (treeData.tree || []).filter(function (item) {
-          return item.type === "blob";
-        });
+        return (treeData.tree || []).filter(function (item) { return item.type === "blob"; });
       }
-      // Fallback for very large trees: walk subtrees non-recursively
       var blobs = [];
       function walk(sha, prefix) {
         return apiFetch(
@@ -367,16 +361,12 @@
           if (onTreeProgress) onTreeProgress(blobs.length);
           var p = Promise.resolve();
           subdirs.forEach(function (dir) {
-            p = p.then(function () {
-              return walk(dir.sha, dir.prefix);
-            });
+            p = p.then(function () { return walk(dir.sha, dir.prefix); });
           });
           return p;
         });
       }
-      return walk(treeData.sha, "").then(function () {
-        return blobs;
-      });
+      return walk(treeData.sha, "").then(function () { return blobs; });
     });
   }
 
@@ -395,9 +385,7 @@
         throw new Error("저장소에 다운로드할 파일이 없습니다.");
       }
       var totalFiles = blobs.length;
-      var totalBytes = blobs.reduce(function (acc, b) {
-        return acc + (b.size || 0);
-      }, 0);
+      var totalBytes = blobs.reduce(function (acc, b) { return acc + (b.size || 0); }, 0);
       var doneFiles = 0;
       var doneBytes = 0;
       var entries = new Array(totalFiles);
@@ -407,8 +395,6 @@
         phase: "download",
         doneFiles: 0,
         totalFiles: totalFiles,
-        doneBytes: 0,
-        totalBytes: totalBytes,
         text: "0 / " + totalFiles + " 파일 (0 B / " + formatSize(totalBytes) + ")",
       });
 
@@ -417,17 +403,11 @@
           return Promise.reject(new DOMException("Aborted", "AbortError"));
         }
         var idx = nextIndex++;
-        if (idx >= totalFiles) {
-          return Promise.resolve();
-        }
+        if (idx >= totalFiles) return Promise.resolve();
         var blob = blobs[idx];
         var blobPath =
-          "/repos/" +
-          encodeURIComponent(owner) +
-          "/" +
-          encodeURIComponent(repo) +
-          "/git/blobs/" +
-          encodeURIComponent(blob.sha);
+          "/repos/" + encodeURIComponent(owner) + "/" + encodeURIComponent(repo) +
+          "/git/blobs/" + encodeURIComponent(blob.sha);
 
         return apiFetch(blobPath, token, {
           accept: "application/vnd.github.raw+json",
@@ -441,17 +421,7 @@
             phase: "download",
             doneFiles: doneFiles,
             totalFiles: totalFiles,
-            doneBytes: doneBytes,
-            totalBytes: Math.max(totalBytes, doneBytes),
-            text:
-              doneFiles +
-              " / " +
-              totalFiles +
-              " 파일 (" +
-              formatSize(doneBytes) +
-              " / " +
-              formatSize(Math.max(totalBytes, doneBytes)) +
-              ")",
+            text: doneFiles + " / " + totalFiles + " 파일 (" + formatSize(doneBytes) + " / " + formatSize(Math.max(totalBytes, doneBytes)) + ")",
           });
           return worker();
         });
@@ -459,20 +429,13 @@
 
       var workers = [];
       var count = Math.min(MAX_CONCURRENCY, totalFiles);
-      for (var w = 0; w < count; w++) {
-        workers.push(worker());
-      }
+      for (var w = 0; w < count; w++) workers.push(worker());
 
       return Promise.all(workers).then(function () {
         if (signal && signal.aborted) {
           throw new DOMException("Aborted", "AbortError");
         }
-        onProgress({
-          phase: "pack",
-          doneFiles: totalFiles,
-          totalFiles: totalFiles,
-          text: "ZIP 압축 패키징 중 (" + totalFiles + "개 파일)...",
-        });
+        onProgress({ phase: "pack", doneFiles: totalFiles, totalFiles: totalFiles, text: "ZIP 패키징 중 (" + totalFiles + "개 파일)..." });
         return buildZipBlob(entries).then(function (zipBlob) {
           var filename = repo + "-" + branch + ".zip";
           triggerBlobDownload(zipBlob, filename);
@@ -482,33 +445,11 @@
     });
   }
 
-  // --- Icons ---
-  var ICON_DL =
-    '<svg class="icon" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-    '<path d="M8 2.5v7.5"/><path d="M4.75 7.25 8 10.5l3.25-3.25"/><path d="M2.75 13h10.5"/></svg>';
-  var ICON_COPY =
-    '<svg class="icon icon-copy" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-    '<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V3.75A1.25 1.25 0 0 0 9.25 2.5h-5.5A1.25 1.25 0 0 0 2.5 3.75v5.5A1.25 1.25 0 0 0 3.75 10.5H5.5"/></svg>';
-  var ICON_CHECK =
-    '<svg class="icon icon-check" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-    '<path d="M3.25 8.5 6.5 11.75 12.75 4.75"/></svg>';
-  var ICON_CHEVRON =
-    '<svg class="icon icon-chevron" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-    '<path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg>';
-  var ICON_EXT =
-    '<svg class="icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-    '<path d="M6.5 3.5H3.75A1.25 1.25 0 0 0 2.5 4.75v7.5A1.25 1.25 0 0 0 3.75 13.5h7.5a1.25 1.25 0 0 0 1.25-1.25V9.5"/>' +
-    '<path d="M9.5 2.5h4v4"/><path d="M7.5 8.5l6-6"/></svg>';
-
-  // --- Application state ---
+  // --- App State ---
   var catalogEl = document.getElementById("initial-catalog");
-  var initialCatalog = { owner: "", repos: [] };
+  var initialCatalog = { owner: "tjrghks9612-sketch", repos: [] };
   if (catalogEl) {
-    try {
-      initialCatalog = JSON.parse(catalogEl.textContent || "{}");
-    } catch (_) {
-      initialCatalog = { owner: "", repos: [] };
-    }
+    try { initialCatalog = JSON.parse(catalogEl.textContent || "{}"); } catch (_) {}
   }
 
   var state = {
@@ -518,6 +459,7 @@
     token: "",
     connectedUser: "",
     filter: "all",
+    sort: "updated",
     query: "",
     expanded: {},
     privateReleases: {},
@@ -525,20 +467,26 @@
     downloadProgress: {},
   };
 
-  // --- DOM references ---
+  // --- DOM Refs ---
+  var elSpotlight = document.getElementById("spotlight-slot");
+  var elFilterNav = document.getElementById("filter-nav");
   var elList = document.getElementById("repo-list");
   var elEmpty = document.getElementById("repo-empty");
   var elSearch = document.getElementById("search-input");
-  var elTabs = document.getElementById("filter-tabs");
-  var elPatToggle = document.getElementById("pat-toggle-btn");
-  var elPatDrawer = document.getElementById("pat-drawer");
+  var elResultMeta = document.getElementById("result-meta");
+  var elSortGroup = document.getElementById("sort-group");
+  var elThemeBtn = document.getElementById("theme-toggle-btn");
+  var elThemeIcon = document.getElementById("theme-icon");
+  var elVaultDot = document.getElementById("vault-dot");
+  var elVaultState = document.getElementById("vault-state");
+  var elVaultLocked = document.getElementById("vault-locked");
+  var elVaultUnlocked = document.getElementById("vault-unlocked");
+  var elVaultConnectedDesc = document.getElementById("vault-connected-desc");
   var elPatForm = document.getElementById("pat-form");
   var elPatInput = document.getElementById("pat-input");
   var elPatRemember = document.getElementById("pat-remember");
   var elPatSubmit = document.getElementById("pat-submit");
   var elPatError = document.getElementById("pat-error");
-  var elPatConnected = document.getElementById("pat-connected");
-  var elPatConnectedLabel = document.getElementById("pat-connected-label");
   var elPatRefresh = document.getElementById("pat-refresh-btn");
   var elPatLock = document.getElementById("pat-lock-btn");
   var elLiveStatus = document.getElementById("live-status");
@@ -546,6 +494,33 @@
   function announce(msg) {
     if (elLiveStatus) elLiveStatus.textContent = msg;
   }
+
+  // --- Theme management ---
+  function getEffectiveTheme() {
+    var attr = document.documentElement.getAttribute("data-theme");
+    if (attr === "light" || attr === "dark") return attr;
+    if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) return "dark";
+    return "light";
+  }
+
+  function syncThemeIcon() {
+    if (!elThemeIcon) return;
+    var isDark = getEffectiveTheme() === "dark";
+    elThemeIcon.innerHTML = isDark ? ICON_SUN : ICON_MOON;
+    if (elThemeBtn) {
+      elThemeBtn.setAttribute("title", isDark ? "라이트 모드로 전환" : "다크 모드로 전환");
+    }
+  }
+
+  if (elThemeBtn) {
+    elThemeBtn.addEventListener("click", function () {
+      var next = getEffectiveTheme() === "dark" ? "light" : "dark";
+      document.documentElement.setAttribute("data-theme", next);
+      try { localStorage.setItem(THEME_KEY, next); } catch (_) {}
+      syncThemeIcon();
+    });
+  }
+  syncThemeIcon();
 
   function showPatError(msg) {
     if (!elPatError) return;
@@ -561,30 +536,27 @@
   function friendlyApiError(err) {
     if (!err) return "알 수 없는 오류가 발생했습니다.";
     if (err.name === "AbortError") return "다운로드가 취소되었습니다.";
-    if (err.status === 401) return "토큰이 유효하지 않거나 만료되었습니다 (HTTP 401).";
-    if (err.status === 403) return "권한이 부족하거나 API 호출 한도에 도달했습니다 (HTTP 403). Contents: Read-only 권한을 확인하세요.";
-    if (err.status === 404) return "레포지토리 또는 브랜치를 찾을 수 없습니다 (HTTP 404). 토큰의 레포 접근 범위를 확인하세요.";
-    return "api.github.com 연결에 실패했습니다. 사내망에서 api.github.com이 차단되었을 수 있습니다. (" + (err.message || "Network error") + ")";
+    if (err.status === 401) return "토큰이 유효하지 않거나 만료되었습니다 (401).";
+    if (err.status === 403) return "권한이 부족하거나 호출 한도에 도달했습니다 (403). Contents 읽기 권한을 확인하세요.";
+    if (err.status === 404) return "저장소 또는 브랜치를 찾을 수 없습니다 (404).";
+    return "api.github.com 연결에 실패했습니다. 사내망 차단 여부를 확인해 주세요.";
   }
 
   function mergeLiveRepos(liveList) {
     var publicMap = {};
-    state.publicRepos.forEach(function (r) {
-      publicMap[r.name] = r;
-    });
+    state.publicRepos.forEach(function (r) { publicMap[r.name] = r; });
     var selfPagesRepo = (state.owner + ".github.io").toLowerCase();
     var merged = [];
     liveList.forEach(function (raw) {
       if (raw.name.toLowerCase() === selfPagesRepo) return;
       var existing = publicMap[raw.name];
       var defaultBranch = raw.default_branch || "main";
-      var pagesUrl = raw.has_pages
-        ? "https://" + raw.owner.login + ".github.io/" + raw.name + "/"
-        : null;
+      var pagesUrl = raw.has_pages ? "https://" + raw.owner.login + ".github.io/" + raw.name + "/" : null;
       merged.push({
         owner: raw.owner.login,
         name: raw.name,
         description: raw.description || "",
+        language: raw.language || (existing ? existing.language : ""),
         private: !!raw.private,
         default_branch: defaultBranch,
         pushed_at: raw.pushed_at || "",
@@ -593,13 +565,7 @@
         pages_url: pagesUrl,
         source_zip_url: raw.private
           ? null
-          : "https://github.com/" +
-            raw.owner.login +
-            "/" +
-            raw.name +
-            "/archive/refs/heads/" +
-            encodeURIComponent(defaultBranch) +
-            ".zip",
+          : "https://github.com/" + raw.owner.login + "/" + raw.name + "/archive/refs/heads/" + encodeURIComponent(defaultBranch) + ".zip",
         release: existing ? existing.release : null,
       });
     });
@@ -609,7 +575,7 @@
   function connectWithToken(token, saveSession) {
     var clean = String(token || "").trim();
     if (!clean) {
-      showPatError("GitHub Personal Access Token을 입력해 주세요.");
+      showPatError("GitHub PAT를 입력해 주세요.");
       return;
     }
     showPatError("");
@@ -627,21 +593,15 @@
       .then(function (res) {
         state.token = clean;
         state.connectedUser = res.user.login || state.owner;
-        if (saveSession) {
-          try {
-            sessionStorage.setItem(STORAGE_KEY, clean);
-          } catch (_) {}
-        } else {
-          try {
-            sessionStorage.removeItem(STORAGE_KEY);
-          } catch (_) {}
-        }
+        try {
+          if (saveSession) sessionStorage.setItem(STORAGE_KEY, clean);
+          else sessionStorage.removeItem(STORAGE_KEY);
+        } catch (_) {}
         mergeLiveRepos(res.repos);
         if (elPatInput) elPatInput.value = "";
-        if (elPatDrawer) elPatDrawer.hidden = true;
         updateAuthUi();
         renderAll();
-        announce("비공개 레포지토리를 불러왔습니다.");
+        announce("비공개 저장소 목록을 불러왔습니다.");
       })
       .catch(function (err) {
         showPatError(friendlyApiError(err));
@@ -649,16 +609,14 @@
       .finally(function () {
         if (elPatSubmit) {
           elPatSubmit.disabled = false;
-          elPatSubmit.textContent = "연결";
+          elPatSubmit.textContent = "토큰 연결";
         }
       });
   }
 
   function lockSession() {
     Object.keys(state.activeDownloads).forEach(function (k) {
-      try {
-        state.activeDownloads[k].abort();
-      } catch (_) {}
+      try { state.activeDownloads[k].abort(); } catch (_) {}
     });
     state.activeDownloads = {};
     state.downloadProgress = {};
@@ -667,9 +625,7 @@
     state.privateReleases = {};
     state.repos = state.publicRepos.slice();
     if (state.filter === "private") state.filter = "all";
-    try {
-      sessionStorage.removeItem(STORAGE_KEY);
-    } catch (_) {}
+    try { sessionStorage.removeItem(STORAGE_KEY); } catch (_) {}
     updateAuthUi();
     renderAll();
     announce("토큰을 삭제하고 공개 모드로 전환했습니다.");
@@ -677,89 +633,171 @@
 
   function updateAuthUi() {
     var connected = !!state.token;
-    if (elPatToggle) elPatToggle.hidden = connected;
-    if (elPatConnected) elPatConnected.hidden = !connected;
-    if (connected && elPatConnectedLabel) {
-      var privCount = state.repos.filter(function (r) {
-        return r.private;
-      }).length;
-      elPatConnectedLabel.textContent = "비공개 연결됨 (" + privCount + ")";
+    if (elVaultDot) {
+      elVaultDot.classList.toggle("status-dot--ok", connected);
     }
-    renderFilterTabs();
+    if (elVaultState) {
+      elVaultState.textContent = connected ? "연결됨" : "잠김";
+      elVaultState.classList.toggle("vault-state--live", connected);
+    }
+    if (elVaultLocked) elVaultLocked.hidden = connected;
+    if (elVaultUnlocked) elVaultUnlocked.hidden = !connected;
+    if (connected && elVaultConnectedDesc) {
+      var privCount = state.repos.filter(function (r) { return r.private; }).length;
+      elVaultConnectedDesc.textContent =
+        state.connectedUser + " 계정의 비공개 저장소 " + privCount + "개가 열려 있습니다.";
+    }
   }
 
-  function renderFilterTabs() {
-    if (!elTabs) return;
+  function renderNav() {
+    if (!elFilterNav) return;
     var allCount = state.repos.length;
-    var relCount = state.repos.filter(function (r) {
-      return r.release && r.release.assets && r.release.assets.length > 0;
-    }).length;
-    var pubCount = state.repos.filter(function (r) {
-      return !r.private;
-    }).length;
-    var privCount = state.repos.filter(function (r) {
-      return r.private;
-    }).length;
+    var relCount = state.repos.filter(function (r) { return r.release && r.release.assets && r.release.assets.length; }).length;
+    var pubCount = state.repos.filter(function (r) { return !r.private; }).length;
+    var privCount = state.repos.filter(function (r) { return r.private; }).length;
 
-    var tabs = [
-      { id: "all", label: "전체", count: allCount },
-      { id: "releases", label: "릴리즈", count: relCount },
+    var items = [
+      { id: "all", label: "전체 프로젝트", icon: ICON_GRID, count: String(allCount) },
+      { id: "releases", label: "릴리즈 배포", icon: ICON_PKG, count: String(relCount) },
+      { id: "public", label: "공개 저장소", icon: ICON_GLOBE, count: String(pubCount) },
+      { id: "private", label: "비공개 저장소", icon: ICON_LOCK, count: state.token ? String(privCount) : "잠김" },
     ];
-    if (state.token) {
-      tabs.push({ id: "private", label: "비공개", count: privCount });
-      tabs.push({ id: "public", label: "공개", count: pubCount });
-    }
 
-    elTabs.innerHTML = tabs
-      .map(function (t) {
-        var active = state.filter === t.id ? " is-active" : "";
+    elFilterNav.innerHTML = items
+      .map(function (it) {
+        var active = state.filter === it.id ? " is-active" : "";
         return (
-          '<button type="button" class="tab-btn' +
-          active +
-          '" data-filter="' +
-          t.id +
-          '">' +
-          t.label +
-          ' <span class="tab-count">' +
-          t.count +
-          "</span></button>"
+          '<button type="button" class="nav-item' + active + '" data-filter="' + it.id + '" role="tab" aria-selected="' + (active ? "true" : "false") + '">' +
+          '<span class="nav-item-left">' + it.icon + "<span>" + it.label + "</span></span>" +
+          '<span class="nav-count">' + it.count + "</span>" +
+          "</button>"
         );
       })
       .join("");
   }
 
+  // --- Featured Release Spotlight (Real Data Visual Moment) ---
+  var SEG_COLORS = ["var(--bar-seg-1)", "var(--bar-seg-2)", "var(--bar-seg-3)", "var(--bar-seg-4)", "var(--bar-seg-5)"];
+
+  function shortAssetLabel(name) {
+    var m = name.match(/-v[\d.]+-(.+?)(?:-win-x64)?\.zip$/i);
+    return m ? m[1] : name;
+  }
+
+  function renderSpotlight() {
+    if (!elSpotlight) return;
+    var candidates = state.repos.filter(function (r) {
+      return !r.private && r.release && r.release.assets && r.release.assets.length;
+    });
+    if (!candidates.length || state.query.trim() || state.filter === "private") {
+      elSpotlight.hidden = true;
+      return;
+    }
+
+    candidates.sort(function (a, b) {
+      return new Date(b.release.published_at || b.pushed_at || 0) - new Date(a.release.published_at || a.pushed_at || 0);
+    });
+    var repo = candidates[0];
+    var rel = repo.release;
+    var assets = rel.assets;
+    var primary = assets[0];
+    var totalBytes = assets.reduce(function (acc, a) { return acc + (a.size || 0); }, 0) || 1;
+
+    var barHtml = assets
+      .map(function (a, idx) {
+        var pct = Math.max(2, Math.round(((a.size || 0) / totalBytes) * 100));
+        var color = SEG_COLORS[Math.min(idx, SEG_COLORS.length - 1)];
+        return '<span class="pack-seg" style="width:' + pct + "%;background:" + color + '" title="' + escapeHtml(a.name + " · " + a.size_label) + '"></span>';
+      })
+      .join("");
+
+    var packRowsHtml = assets
+      .map(function (a, idx) {
+        var color = SEG_COLORS[Math.min(idx, SEG_COLORS.length - 1)];
+        var url = escapeHtml(a.url);
+        return (
+          '<li class="pack-row">' +
+          '<div class="pack-row-left">' +
+          '<span class="pack-swatch" style="background:' + color + '" aria-hidden="true"></span>' +
+          '<span class="pack-name" title="' + escapeHtml(a.name) + '">' + escapeHtml(shortAssetLabel(a.name)) + "</span>" +
+          "</div>" +
+          '<div class="pack-row-right">' +
+          '<span class="pack-size">' + escapeHtml(a.size_label || formatSize(a.size)) + "</span>" +
+          '<button type="button" class="btn-icon" data-copy-url="' + url + '" title="다운로드 주소 복사" aria-label="' + escapeHtml(a.name) + ' 주소 복사">' + ICON_COPY + ICON_CHECK + "</button>" +
+          '<a class="btn btn--secondary btn--sm" href="' + url + '" download>' + ICON_DL + "<span>받기</span></a>" +
+          "</div>" +
+          "</li>"
+        );
+      })
+      .join("");
+
+    elSpotlight.hidden = false;
+    elSpotlight.innerHTML =
+      '<div class="spot-left">' +
+      "<div>" +
+      '<div class="spot-kicker"><span class="status-dot status-dot--ok" aria-hidden="true"></span><span>최신 릴리즈 배포</span></div>' +
+      '<h2 class="spot-title">' + escapeHtml(repo.name) + "</h2>" +
+      (repo.description ? '<p class="spot-desc">' + escapeHtml(repo.description) + "</p>" : "") +
+      "</div>" +
+      '<div class="spot-metrics">' +
+      '<div class="metric"><span class="metric-val">' + escapeHtml(rel.tag) + '</span><span class="metric-label">최신 버전</span></div>' +
+      '<div class="metric"><span class="metric-val">' + escapeHtml(primary.size_label || formatSize(primary.size)) + '</span><span class="metric-label">대표 패키지</span></div>' +
+      '<div class="metric"><span class="metric-val">' + escapeHtml(rel.published_date || repo.pushed_date || "-") + '</span><span class="metric-label">배포 일자</span></div>' +
+      "</div>" +
+      '<div class="spot-actions">' +
+      '<a class="btn btn--accent btn--lg" href="' + escapeHtml(primary.url) + '" download>' + ICON_DL + "<span>" + escapeHtml(shortAssetLabel(primary.name) === "Full" ? "전체 통합본 (Full) 다운로드" : shortAssetLabel(primary.name) + " 다운로드") + "</span></a>" +
+      (repo.source_zip_url ? '<a class="btn btn--secondary btn--lg" href="' + escapeHtml(repo.source_zip_url) + '" download>소스 ZIP</a>' : "") +
+      "</div>" +
+      "</div>" +
+      '<div class="spot-right">' +
+      '<div class="pack-head"><strong>패키지 구성 (' + assets.length + '개)</strong><span class="meta-mono">합계 ' + escapeHtml(formatSize(totalBytes)) + "</span></div>" +
+      '<div class="pack-bar" aria-hidden="true">' + barHtml + "</div>" +
+      '<ul class="pack-list">' + packRowsHtml + "</ul>" +
+      "</div>";
+  }
+
   function getFilteredRepos() {
     var q = state.query.trim().toLowerCase();
-    return state.repos.filter(function (r) {
-      if (state.filter === "releases" && !(r.release && r.release.assets && r.release.assets.length)) {
-        return false;
-      }
+    var list = state.repos.filter(function (r) {
+      if (state.filter === "releases" && !(r.release && r.release.assets && r.release.assets.length)) return false;
       if (state.filter === "private" && !r.private) return false;
       if (state.filter === "public" && r.private) return false;
       if (q) {
-        var hay = (r.name + " " + (r.description || "") + " " + ((r.release && r.release.tag) || "")).toLowerCase();
+        var hay = (r.name + " " + (r.description || "") + " " + (r.language || "") + " " + ((r.release && r.release.tag) || "")).toLowerCase();
         if (hay.indexOf(q) === -1) return false;
       }
       return true;
     });
+
+    list.sort(function (a, b) {
+      if (state.sort === "name") {
+        return a.name.toLowerCase().localeCompare(b.name.toLowerCase());
+      }
+      return new Date(b.pushed_at || 0) - new Date(a.pushed_at || 0);
+    });
+    return list;
   }
 
   function renderPublicReleasePanel(repo) {
     var rel = repo.release;
     if (!rel || !rel.assets || !rel.assets.length) return "";
+    var maxSize = Math.max.apply(null, rel.assets.map(function (a) { return a.size || 1; })) || 1;
     var rows = rel.assets
       .map(function (asset) {
         var url = escapeHtml(asset.url);
         var label = escapeHtml(asset.name);
         var size = escapeHtml(asset.size_label || formatSize(asset.size));
+        var pct = Math.max(3, Math.round(((asset.size || 0) / maxSize) * 100));
         return (
           '<li class="asset-item">' +
+          '<div class="asset-left">' +
           '<span class="asset-name" title="' + label + '">' + label + "</span>" +
+          '<div class="asset-meter" aria-hidden="true"><div class="asset-meter-fill" style="width:' + pct + '%"></div></div>' +
+          "</div>" +
           '<span class="asset-right">' +
           '<span class="asset-size">' + size + "</span>" +
-          '<button type="button" class="btn-icon btn-icon--sm" data-copy-url="' + url + '" title="다운로드 주소 복사" aria-label="' + label + ' 주소 복사">' +
-          ICON_COPY + ICON_CHECK +
-          "</button>" +
+          '<button type="button" class="btn-icon" data-copy-url="' + url + '" title="다운로드 주소 복사" aria-label="' + label + ' 주소 복사">' +
+          ICON_COPY + ICON_CHECK + "</button>" +
           '<a class="btn btn--secondary btn--sm" href="' + url + '" download>' + ICON_DL + "<span>받기</span></a>" +
           "</span>" +
           "</li>"
@@ -790,14 +828,14 @@
       return '<div class="drawer-panel"><p class="drawer-note drawer-note--err">' + escapeHtml(info.error) + "</p></div>";
     }
     if (!info.release || !info.release.assets || !info.release.assets.length) {
-      return '<div class="drawer-panel"><p class="drawer-note">등록된 GitHub Release 첨부파일이 없습니다. 위의 <strong>소스 ZIP 생성</strong> 버튼을 이용하세요.</p></div>';
+      return '<div class="drawer-panel"><p class="drawer-note">등록된 Release 첨부파일이 없습니다. 위의 <strong>소스 ZIP 생성</strong> 버튼으로 전체 소스를 바로 받으세요.</p></div>';
     }
     var rows = info.release.assets
       .map(function (asset) {
         var cmd = escapeHtml(buildPsReleaseCmd(repo, asset));
         return (
           '<li class="asset-item">' +
-          '<span class="asset-name" title="' + escapeHtml(asset.name) + '">' + escapeHtml(asset.name) + "</span>" +
+          '<div class="asset-left"><span class="asset-name" title="' + escapeHtml(asset.name) + '">' + escapeHtml(asset.name) + "</span></div>" +
           '<span class="asset-right">' +
           '<span class="asset-size">' + escapeHtml(formatSize(asset.size)) + "</span>" +
           '<button type="button" class="btn btn--secondary btn--sm" data-copy-text="' + cmd + '">PowerShell 명령 복사</button>' +
@@ -808,7 +846,7 @@
       .join("");
     return (
       '<div class="drawer-panel">' +
-      '<p class="drawer-note">최신 릴리즈 <code>' + escapeHtml(info.release.tag_name) + '</code> — 비공개 릴리즈 바이너리는 GitHub CORS 제한으로 브라우저 직접 다운로드가 불가해 PowerShell 명령으로 받을 수 있습니다.</p>' +
+      '<p class="drawer-note">최신 릴리즈 <code>' + escapeHtml(info.release.tag_name) + "</code> — 비공개 바이너리는 GitHub CORS 제한으로 PowerShell 명령으로 받을 수 있습니다.</p>" +
       '<ul class="asset-sublist">' + rows + "</ul>" +
       "</div>"
     );
@@ -823,14 +861,17 @@
     var branchEsc = escapeHtml(repo.default_branch || "main");
     var dateEsc = escapeHtml(repo.pushed_date || "");
 
-    var badges = "";
+    var headMeta = "";
     if (isPrivate) {
-      badges += '<span class="pill pill--private">비공개</span>';
+      headMeta += '<span class="private-pill">비공개</span>';
     }
     if (hasRel) {
-      badges += '<span class="pill pill--tag"><span class="dot-live" aria-hidden="true"></span>' + escapeHtml(repo.release.tag) + "</span>";
+      headMeta += '<span class="tag-pill"><span class="status-dot status-dot--ok" aria-hidden="true"></span>' + escapeHtml(repo.release.tag) + "</span>";
     }
-    badges += '<span class="pill pill--branch">' + branchEsc + "</span>";
+    headMeta += '<span class="meta-mono">' + branchEsc + "</span>";
+    if (dateEsc) {
+      headMeta += '<span class="meta-mono">' + dateEsc + "</span>";
+    }
 
     var actions = "";
     if (isPrivate) {
@@ -852,30 +893,23 @@
           "<span>릴리즈 (" + assets.length + ")</span>" + ICON_CHEVRON + "</button>";
       }
       if (repo.source_zip_url) {
-        actions +=
-          '<a class="btn btn--secondary" href="' + escapeHtml(repo.source_zip_url) + '" download title="기본 브랜치 전체 소스 ZIP">소스 ZIP</a>';
+        actions += '<a class="btn btn--secondary" href="' + escapeHtml(repo.source_zip_url) + '" download>소스 ZIP</a>';
       }
       if (state.token) {
-        actions +=
-          '<button type="button" class="btn btn--ghost" data-api-zip="' + nameEsc + '" title="api.github.com으로 소스 ZIP 즉석 생성">API ZIP</button>';
+        actions += '<button type="button" class="btn btn--ghost" data-api-zip="' + nameEsc + '" title="api.github.com으로 소스 ZIP 즉석 생성">API ZIP</button>';
       }
       if (repo.pages_url) {
-        actions +=
-          '<a class="btn-icon" href="' + escapeHtml(repo.pages_url) + '" target="_blank" rel="noopener" title="Pages 페이지 열기" aria-label="' + nameEsc + ' Pages 열기">' + ICON_EXT + "</a>";
+        actions += '<a class="btn-icon" href="' + escapeHtml(repo.pages_url) + '" target="_blank" rel="noopener" title="웹 앱 열기" aria-label="' + nameEsc + ' 웹 앱 열기">' + ICON_EXT + "</a>";
       }
     } else {
       if (repo.source_zip_url) {
-        actions +=
-          '<a class="btn btn--primary" href="' + escapeHtml(repo.source_zip_url) + '" download>' +
-          ICON_DL + "<span>소스 ZIP</span></a>";
+        actions += '<a class="btn btn--primary" href="' + escapeHtml(repo.source_zip_url) + '" download>' + ICON_DL + "<span>소스 ZIP</span></a>";
       }
       if (state.token) {
-        actions +=
-          '<button type="button" class="btn btn--secondary" data-api-zip="' + nameEsc + '" title="api.github.com으로 소스 ZIP 즉석 생성">API ZIP</button>';
+        actions += '<button type="button" class="btn btn--secondary" data-api-zip="' + nameEsc + '" title="api.github.com으로 소스 ZIP 즉석 생성">API ZIP</button>';
       }
       if (repo.pages_url) {
-        actions +=
-          '<a class="btn btn--secondary" href="' + escapeHtml(repo.pages_url) + '" target="_blank" rel="noopener"><span>웹 앱</span>' + ICON_EXT + "</a>";
+        actions += '<a class="btn btn--secondary" href="' + escapeHtml(repo.pages_url) + '" target="_blank" rel="noopener"><span>웹 앱</span>' + ICON_EXT + "</a>";
       }
     }
 
@@ -904,17 +938,13 @@
     }
 
     return (
-      '<li class="repo-item' + (isExpanded ? " is-open" : "") + '" data-repo-row="' + nameEsc + '">' +
-      '<div class="repo-main">' +
-      '<div class="repo-info">' +
-      '<div class="repo-heading">' +
-      '<span class="repo-name">' + nameEsc + "</span>" +
-      badges +
+      '<li class="repo-row' + (isExpanded ? " is-open" : "") + '" data-repo-row="' + nameEsc + '">' +
+      '<div class="row-main">' +
+      '<div class="row-body">' +
+      '<div class="row-head"><span class="row-title">' + nameEsc + "</span>" + headMeta + "</div>" +
+      (descEsc ? '<p class="row-desc">' + descEsc + "</p>" : "") +
       "</div>" +
-      (descEsc ? '<p class="repo-desc">' + descEsc + "</p>" : "") +
-      (dateEsc ? '<p class="repo-meta">최근 업데이트 ' + dateEsc + "</p>" : "") +
-      "</div>" +
-      '<div class="repo-actions">' + actions + "</div>" +
+      '<div class="row-actions">' + actions + "</div>" +
       "</div>" +
       progHtml +
       drawerHtml +
@@ -923,8 +953,12 @@
   }
 
   function renderAll() {
-    renderFilterTabs();
+    renderNav();
+    renderSpotlight();
     var filtered = getFilteredRepos();
+    if (elResultMeta) {
+      elResultMeta.textContent = filtered.length + "개 저장소";
+    }
     if (!elList || !elEmpty) return;
     if (!filtered.length) {
       elList.innerHTML = "";
@@ -944,8 +978,7 @@
 
   function startApiZipDownload(repoName) {
     var repo = findRepo(repoName);
-    if (!repo) return;
-    if (state.activeDownloads[repoName]) return;
+    if (!repo || state.activeDownloads[repoName]) return;
 
     var sel = escapeSel(repoName);
     var controller = typeof AbortController === "function" ? new AbortController() : { signal: undefined, abort: function () {} };
@@ -978,11 +1011,8 @@
 
     downloadRepoZipViaApi(repo, state.token, controller.signal, function (p) {
       var pct = 10;
-      if (p.phase === "download" && p.totalFiles) {
-        pct = 10 + Math.round((p.doneFiles / p.totalFiles) * 80);
-      } else if (p.phase === "pack") {
-        pct = 94;
-      }
+      if (p.phase === "download" && p.totalFiles) pct = 10 + Math.round((p.doneFiles / p.totalFiles) * 80);
+      else if (p.phase === "pack") pct = 94;
       updateProgress(pct, p.text, false, false);
     })
       .then(function (result) {
@@ -1043,22 +1073,31 @@
     });
   }
 
-  if (elTabs) {
-    elTabs.addEventListener("click", function (ev) {
+  if (elFilterNav) {
+    elFilterNav.addEventListener("click", function (ev) {
       var btn = ev.target.closest("[data-filter]");
       if (!btn) return;
-      state.filter = btn.getAttribute("data-filter");
+      var next = btn.getAttribute("data-filter");
+      if (next === "private" && !state.token) {
+        if (elPatInput) elPatInput.focus();
+        announce("비공개 저장소를 보려면 좌측에서 PAT를 연결하세요.");
+        return;
+      }
+      state.filter = next;
       renderAll();
     });
   }
 
-  if (elPatToggle && elPatDrawer) {
-    elPatToggle.addEventListener("click", function () {
-      elPatDrawer.hidden = !elPatDrawer.hidden;
-      showPatError("");
-      if (!elPatDrawer.hidden && elPatInput) {
-        elPatInput.focus();
+  if (elSortGroup) {
+    elSortGroup.addEventListener("click", function (ev) {
+      var btn = ev.target.closest("[data-sort]");
+      if (!btn) return;
+      state.sort = btn.getAttribute("data-sort");
+      var allBtns = elSortGroup.querySelectorAll(".sort-btn");
+      for (var i = 0; i < allBtns.length; i++) {
+        allBtns[i].classList.toggle("is-active", allBtns[i] === btn);
       }
+      renderAll();
     });
   }
 
@@ -1073,9 +1112,7 @@
     elPatRefresh.addEventListener("click", function () {
       if (state.token) {
         var keep = false;
-        try {
-          keep = !!sessionStorage.getItem(STORAGE_KEY);
-        } catch (_) {}
+        try { keep = !!sessionStorage.getItem(STORAGE_KEY); } catch (_) {}
         connectWithToken(state.token, keep);
       }
     });
@@ -1085,79 +1122,91 @@
     elPatLock.addEventListener("click", lockSession);
   }
 
-  if (elList) {
-    elList.addEventListener("click", function (ev) {
-      var cancelBtn = ev.target.closest("[data-cancel-zip]");
-      if (cancelBtn) {
-        var cName = cancelBtn.getAttribute("data-cancel-zip");
-        if (state.activeDownloads[cName]) {
-          state.activeDownloads[cName].abort();
-        }
-        return;
-      }
-
-      var zipBtn = ev.target.closest("[data-api-zip]");
-      if (zipBtn) {
-        startApiZipDownload(zipBtn.getAttribute("data-api-zip"));
-        return;
-      }
-
-      var relToggle = ev.target.closest("[data-toggle-rel]");
-      if (relToggle) {
-        var rName = relToggle.getAttribute("data-toggle-rel");
-        if (state.expanded[rName]) {
-          delete state.expanded[rName];
-        } else {
-          state.expanded[rName] = true;
-        }
+  // Keyboard shortcuts: '/' focuses search, 'Esc' clears search
+  document.addEventListener("keydown", function (ev) {
+    var tag = (ev.target && ev.target.tagName || "").toLowerCase();
+    var isInput = tag === "input" || tag === "textarea" || tag === "select";
+    if (ev.key === "/" && !isInput && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+      ev.preventDefault();
+      if (elSearch) elSearch.focus();
+    } else if (ev.key === "Escape") {
+      if (state.query) {
+        state.query = "";
+        if (elSearch) elSearch.value = "";
         renderAll();
-        return;
       }
+      if (elSearch && document.activeElement === elSearch) {
+        elSearch.blur();
+      }
+    }
+  });
 
-      var privRelBtn = ev.target.closest("[data-priv-rel]");
-      if (privRelBtn) {
-        loadPrivateReleases(privRelBtn.getAttribute("data-priv-rel"));
-        return;
-      }
+  function handleActionClick(ev) {
+    var cancelBtn = ev.target.closest("[data-cancel-zip]");
+    if (cancelBtn) {
+      var cName = cancelBtn.getAttribute("data-cancel-zip");
+      if (state.activeDownloads[cName]) state.activeDownloads[cName].abort();
+      return;
+    }
 
-      var copyUrlBtn = ev.target.closest("[data-copy-url]");
-      if (copyUrlBtn) {
-        var url = copyUrlBtn.getAttribute("data-copy-url");
-        copyText(url).then(function () {
-          copyUrlBtn.classList.add("is-copied");
-          announce("다운로드 주소를 복사했습니다.");
-          clearTimeout(copyUrlBtn._t);
-          copyUrlBtn._t = setTimeout(function () {
-            copyUrlBtn.classList.remove("is-copied");
-          }, 1500);
-        });
-        return;
-      }
+    var zipBtn = ev.target.closest("[data-api-zip]");
+    if (zipBtn) {
+      startApiZipDownload(zipBtn.getAttribute("data-api-zip"));
+      return;
+    }
 
-      var copyTextBtn = ev.target.closest("[data-copy-text]");
-      if (copyTextBtn) {
-        var txt = copyTextBtn.getAttribute("data-copy-text");
-        var orig = copyTextBtn.textContent;
-        copyText(txt).then(function () {
-          copyTextBtn.textContent = "복사됨";
-          announce("PowerShell 명령을 복사했습니다.");
-          clearTimeout(copyTextBtn._t);
-          copyTextBtn._t = setTimeout(function () {
-            copyTextBtn.textContent = orig;
-          }, 1600);
-        });
-      }
-    });
+    var relToggle = ev.target.closest("[data-toggle-rel]");
+    if (relToggle) {
+      var rName = relToggle.getAttribute("data-toggle-rel");
+      if (state.expanded[rName]) delete state.expanded[rName];
+      else state.expanded[rName] = true;
+      renderAll();
+      return;
+    }
+
+    var privRelBtn = ev.target.closest("[data-priv-rel]");
+    if (privRelBtn) {
+      loadPrivateReleases(privRelBtn.getAttribute("data-priv-rel"));
+      return;
+    }
+
+    var copyUrlBtn = ev.target.closest("[data-copy-url]");
+    if (copyUrlBtn) {
+      var url = copyUrlBtn.getAttribute("data-copy-url");
+      copyText(url).then(function () {
+        copyUrlBtn.classList.add("is-copied");
+        announce("다운로드 주소를 복사했습니다.");
+        clearTimeout(copyUrlBtn._t);
+        copyUrlBtn._t = setTimeout(function () {
+          copyUrlBtn.classList.remove("is-copied");
+        }, 1500);
+      });
+      return;
+    }
+
+    var copyTextBtn = ev.target.closest("[data-copy-text]");
+    if (copyTextBtn) {
+      var txt = copyTextBtn.getAttribute("data-copy-text");
+      var orig = copyTextBtn.textContent;
+      copyText(txt).then(function () {
+        copyTextBtn.textContent = "복사됨";
+        announce("PowerShell 명령을 복사했습니다.");
+        clearTimeout(copyTextBtn._t);
+        copyTextBtn._t = setTimeout(function () {
+          copyTextBtn.textContent = orig;
+        }, 1600);
+      });
+    }
   }
 
-  // Initial render (and auto-restore sessionStorage PAT if user opted in)
+  if (elList) elList.addEventListener("click", handleActionClick);
+  if (elSpotlight) elSpotlight.addEventListener("click", handleActionClick);
+
   updateAuthUi();
   renderAll();
 
   try {
     var saved = sessionStorage.getItem(STORAGE_KEY);
-    if (saved) {
-      connectWithToken(saved, true);
-    }
+    if (saved) connectWithToken(saved, true);
   } catch (_) {}
 })();
