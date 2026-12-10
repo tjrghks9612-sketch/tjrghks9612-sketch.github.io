@@ -1,4 +1,4 @@
-/* Ultra-minimal GitHub Projects Command-Palette Downloader + pure-JS PKZIP writer */
+/* Ultra-minimal GitHub Projects Command-Palette Downloader + live sync + pure-JS PKZIP writer */
 (function () {
   "use strict";
 
@@ -6,6 +6,7 @@
   var THEME_KEY = "hub_theme";
   var API_BASE = "https://api.github.com";
   var MAX_CONCURRENCY = 8;
+  var SEMVER_TAG_RE = /^v\d+/;
 
   // --- IEEE 802.3 CRC-32 ---
   var CRC_TABLE = new Uint32Array(256);
@@ -186,6 +187,27 @@
     return m ? m[1] : name;
   }
 
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text).catch(function () { return fallbackCopy(text); });
+    }
+    return Promise.resolve(fallbackCopy(text));
+  }
+
+  function fallbackCopy(text) {
+    var ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    var ok = false;
+    try { ok = document.execCommand("copy"); } catch (_) {}
+    document.body.removeChild(ta);
+    return ok;
+  }
+
   function triggerBlobDownload(blob, filename) {
     var url = URL.createObjectURL(blob);
     var a = document.createElement("a");
@@ -195,6 +217,16 @@
     a.click();
     document.body.removeChild(a);
     setTimeout(function () { URL.revokeObjectURL(url); }, 30000);
+  }
+
+  function buildPrivateAssetCurlCmd(repo, asset) {
+    var apiUrl = API_BASE + "/repos/" + repo.owner + "/" + repo.name + "/releases/assets/" + asset.id;
+    var safeFile = String(asset.name || "asset.bin").replace(/"/g, "");
+    return (
+      "$p = [Net.NetworkCredential]::new('', (Read-Host 'GitHub PAT' -AsSecureString)).Password; " +
+      'curl.exe -fSL -H "Authorization: Bearer $p" -H "Accept: application/octet-stream" ' +
+      '-o "' + safeFile + '" "' + apiUrl + '"'
+    );
   }
 
   // --- Icons ---
@@ -207,13 +239,18 @@
   var ICON_SUN = '<circle cx="8" cy="8" r="3.25"/><path d="M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.6 3.6l1.05 1.05M11.35 11.35l1.05 1.05M12.4 3.6l-1.05 1.05M4.65 11.35 3.6 12.4"/>';
   var ICON_MOON = '<path d="M13.25 9.85A5.5 5.5 0 0 1 6.15 2.75a5.75 5.75 0 1 0 7.1 7.1z"/>';
 
-  // --- GitHub API ---
+  // --- GitHub API (always cache: "no-store" so updates are immediately reflected) ---
   function apiFetch(pathOrUrl, token, options) {
     var opts = options || {};
     var url = pathOrUrl.indexOf("https://") === 0 ? pathOrUrl : API_BASE + pathOrUrl;
     var headers = { Accept: opts.accept || "application/vnd.github+json" };
     if (token) headers.Authorization = "Bearer " + token;
-    return fetch(url, { method: "GET", headers: headers, signal: opts.signal }).then(function (resp) {
+    return fetch(url, {
+      method: "GET",
+      headers: headers,
+      cache: "no-store",
+      signal: opts.signal,
+    }).then(function (resp) {
       if (!resp.ok) {
         return resp.text().catch(function () { return ""; }).then(function (body) {
           var err = new Error("HTTP " + resp.status);
@@ -225,6 +262,43 @@
       if (opts.raw) return resp.arrayBuffer().then(function (ab) { return new Uint8Array(ab); });
       return resp.json();
     });
+  }
+
+  function normalizeLatestRelease(rawReleases) {
+    if (!Array.isArray(rawReleases) || !rawReleases.length) return null;
+    var valid = rawReleases.filter(function (r) {
+      return !r.draft && !r.prerelease && Array.isArray(r.assets) && r.assets.length > 0;
+    });
+    if (!valid.length) return null;
+    var semver = valid.filter(function (r) { return SEMVER_TAG_RE.test(String(r.tag_name || "")); });
+    var pool = semver.length ? semver : valid;
+    pool.sort(function (a, b) {
+      return new Date(b.published_at || b.created_at || 0) - new Date(a.published_at || a.created_at || 0);
+    });
+    var latest = pool[0];
+    var assets = (latest.assets || [])
+      .filter(function (a) { return String(a.browser_download_url || "").indexOf("https://") === 0; })
+      .map(function (a) {
+        return {
+          id: a.id,
+          name: String(a.name || ""),
+          size: Number(a.size || 0),
+          size_label: formatSize(Number(a.size || 0)),
+          url: String(a.browser_download_url || ""),
+        };
+      });
+    if (!assets.length) return null;
+    assets.sort(function (a, b) {
+      var af = a.name.toLowerCase().indexOf("-full-") !== -1 ? 0 : 1;
+      var bf = b.name.toLowerCase().indexOf("-full-") !== -1 ? 0 : 1;
+      if (af !== bf) return af - bf;
+      if (b.size !== a.size) return b.size - a.size;
+      return a.name.toLowerCase().localeCompare(b.name.toLowerCase());
+    });
+    return {
+      tag: String(latest.tag_name || ""),
+      assets: assets,
+    };
   }
 
   function collectTreeBlobs(owner, repo, branch, token, signal) {
@@ -331,6 +405,7 @@
     token: "",
     query: "",
     selectedIdx: 0,
+    syncGen: 0,
     expanded: {},
     activeDownloads: {},
     rowStatus: {},
@@ -345,10 +420,14 @@
   var elPatDot = document.getElementById("pat-dot");
   var elPatBtnLabel = document.getElementById("pat-btn-label");
   var elPatBar = document.getElementById("pat-bar");
+  var elPatLockedView = document.getElementById("pat-locked-view");
+  var elPatUnlockedView = document.getElementById("pat-unlocked-view");
+  var elPatConnectedInfo = document.getElementById("pat-connected-info");
   var elPatForm = document.getElementById("pat-form");
   var elPatInput = document.getElementById("pat-input");
   var elPatRemember = document.getElementById("pat-remember");
   var elPatSubmit = document.getElementById("pat-submit");
+  var elPatRefreshBtn = document.getElementById("pat-refresh-btn");
   var elPatLockBtn = document.getElementById("pat-lock-btn");
   var elPatErr = document.getElementById("pat-err");
   var elPatHintRight = document.getElementById("pat-hint-right");
@@ -399,16 +478,15 @@
     elPatErr.hidden = !msg;
   }
 
-  function mergeLiveRepos(liveList) {
-    var publicMap = {};
-    state.publicRepos.forEach(function (r) { publicMap[r.name] = r; });
+  function normalizeRepoList(liveList, prevMap) {
     var selfRepo = (state.owner + ".github.io").toLowerCase();
-    var merged = [];
+    var out = [];
     liveList.forEach(function (raw) {
+      if (raw.archived) return;
       if (raw.name.toLowerCase() === selfRepo) return;
-      var existing = publicMap[raw.name];
+      var prev = prevMap[raw.name];
       var branch = raw.default_branch || "main";
-      merged.push({
+      out.push({
         owner: raw.owner.login,
         name: raw.name,
         private: !!raw.private,
@@ -417,32 +495,84 @@
         source_zip_url: raw.private
           ? null
           : "https://github.com/" + raw.owner.login + "/" + raw.name + "/archive/refs/heads/" + encodeURIComponent(branch) + ".zip",
-        release: existing ? existing.release : null,
+        release: prev ? prev.release : null,
       });
     });
-    state.repos = merged;
+    return out;
+  }
+
+  // Background live release sync (runs with concurrency 6, respects syncGen)
+  function syncReleasesLive(repos, token, gen) {
+    var idx = 0;
+    var concurrency = Math.min(6, repos.length);
+
+    function worker() {
+      if (gen !== state.syncGen) return Promise.resolve();
+      var i = idx++;
+      if (i >= repos.length) return Promise.resolve();
+      var repo = repos[i];
+      return apiFetch(
+        "/repos/" + encodeURIComponent(repo.owner) + "/" + encodeURIComponent(repo.name) + "/releases?per_page=10",
+        token
+      )
+        .then(function (rawRels) {
+          if (gen !== state.syncGen) return;
+          repo.release = normalizeLatestRelease(rawRels);
+          render();
+        })
+        .catch(function () {
+          // Silently keep existing static release info if rate-limited or unreachable
+        })
+        .then(worker);
+    }
+
+    var jobs = [];
+    for (var w = 0; w < concurrency; w++) jobs.push(worker());
+    return Promise.all(jobs);
+  }
+
+  // Silent real-time refresh for public repos on initial load (falls back to static catalog if blocked)
+  function refreshPublicLive() {
+    if (state.token) return;
+    var gen = ++state.syncGen;
+    var prevMap = {};
+    state.publicRepos.forEach(function (r) { prevMap[r.name] = r; });
+
+    apiFetch("/users/" + encodeURIComponent(state.owner) + "/repos?per_page=100&sort=pushed&type=owner", "")
+      .then(function (rawList) {
+        if (gen !== state.syncGen || state.token || !Array.isArray(rawList)) return;
+        var pubOnly = rawList.filter(function (r) { return !r.private; });
+        var fresh = normalizeRepoList(pubOnly, prevMap);
+        state.publicRepos = fresh;
+        state.repos = fresh.slice();
+        render();
+        return syncReleasesLive(state.repos, "", gen);
+      })
+      .catch(function () {
+        // Silent fallback: static catalog already rendered cleanly
+      });
   }
 
   function updatePatUi() {
     var live = !!state.token;
+    var privCount = state.repos.filter(function (r) { return r.private; }).length;
     if (elPatDot) {
       elPatDot.hidden = !live;
       elPatDot.className = live ? "dot dot--ok" : "dot";
     }
     if (elPatBtn) elPatBtn.classList.toggle("is-live", live);
     if (elPatBtnLabel) elPatBtnLabel.textContent = live ? "비공개 연결됨" : "PAT";
-    if (elPatLockBtn) elPatLockBtn.hidden = !live;
+    if (elPatLockedView) elPatLockedView.hidden = live;
+    if (elPatUnlockedView) elPatUnlockedView.hidden = !live;
+    if (elPatConnectedInfo && live) {
+      elPatConnectedInfo.textContent = "비공개 " + privCount + "개 포함 총 " + state.repos.length + "개 최신 동기화됨";
+    }
     if (elPatHintRight) {
-      if (live) {
-        var priv = state.repos.filter(function (r) { return r.private; }).length;
-        elPatHintRight.textContent = "비공개 " + priv + "개 포함";
-      } else {
-        elPatHintRight.textContent = "";
-      }
+      elPatHintRight.textContent = live ? "비공개 " + privCount + "개 포함" : "";
     }
   }
 
-  function connectPat(token, keepInSession) {
+  function connectPat(token, keepInSession, keepDrawerClosed) {
     var clean = String(token || "").trim();
     if (!clean) {
       setPatErr("토큰을 입력해 주세요.");
@@ -453,23 +583,35 @@
       elPatSubmit.disabled = true;
       elPatSubmit.textContent = "연결 중";
     }
+    if (elPatRefreshBtn) {
+      elPatRefreshBtn.disabled = true;
+      elPatRefreshBtn.textContent = "갱신 중";
+    }
+
+    var gen = ++state.syncGen;
+    var prevMap = {};
+    state.repos.forEach(function (r) { prevMap[r.name] = r; });
 
     apiFetch("/user/repos?per_page=100&sort=pushed&affiliation=owner", clean)
       .then(function (repos) {
+        if (gen !== state.syncGen) return;
         state.token = clean;
         try {
           if (keepInSession) sessionStorage.setItem(STORAGE_KEY, clean);
           else sessionStorage.removeItem(STORAGE_KEY);
         } catch (_) {}
-        mergeLiveRepos(repos);
+        state.repos = normalizeRepoList(repos, prevMap);
         state.selectedIdx = 0;
         if (elPatInput) elPatInput.value = "";
-        if (elPatBar) elPatBar.hidden = true;
-        if (elPatBtn) elPatBtn.setAttribute("aria-expanded", "false");
+        if (!keepDrawerClosed && elPatBar) {
+          elPatBar.hidden = true;
+          if (elPatBtn) elPatBtn.setAttribute("aria-expanded", "false");
+        }
         updatePatUi();
         render();
-        if (elSearch) elSearch.focus();
-        announce("비공개 저장소가 연결되었습니다.");
+        if (!keepDrawerClosed && elSearch) elSearch.focus();
+        announce("저장소 목록을 최신으로 불러왔습니다.");
+        syncReleasesLive(state.repos, clean, gen);
       })
       .catch(function (err) {
         setPatErr(friendlyApiError(err));
@@ -479,15 +621,21 @@
           elPatSubmit.disabled = false;
           elPatSubmit.textContent = "연결";
         }
+        if (elPatRefreshBtn) {
+          elPatRefreshBtn.disabled = false;
+          elPatRefreshBtn.textContent = "새로고침";
+        }
       });
   }
 
   function lockPat() {
+    state.syncGen++;
     Object.keys(state.activeDownloads).forEach(function (k) {
       try { state.activeDownloads[k].abort(); } catch (_) {}
     });
     state.activeDownloads = {};
     state.rowStatus = {};
+    state.expanded = {};
     state.token = "";
     state.repos = state.publicRepos.slice();
     state.selectedIdx = 0;
@@ -509,22 +657,62 @@
   }
 
   function renderSublist(repo) {
-    var assets = repo.release && repo.release.assets;
-    if (!assets || !assets.length) return "";
-    var items = assets
-      .map(function (a) {
+    var assets = (repo.release && repo.release.assets) || [];
+    if (!assets.length) return "";
+    var nameEsc = escapeHtml(repo.name);
+
+    if (!repo.private) {
+      var pubItems = assets
+        .map(function (a, i) {
+          var cls = i === 0 ? "sub-btn sub-btn--accent" : "sub-btn";
+          return (
+            '<li class="subrow">' +
+            '<span class="subrow-name" title="' + escapeHtml(a.name) + '">' + escapeHtml(shortAssetName(a.name)) + "</span>" +
+            '<span class="subrow-end">' +
+            '<span class="row-size">' + escapeHtml(a.size_label || formatSize(a.size)) + "</span>" +
+            '<a class="' + cls + '" href="' + escapeHtml(a.url) + '" download>받기</a>' +
+            "</span>" +
+            "</li>"
+          );
+        })
+        .join("");
+      return '<ul class="sublist">' + pubItems + "</ul>";
+    }
+
+    // Private repo with releases: release binary curl copy rows + in-browser source ZIP row
+    var status = state.rowStatus[repo.name];
+    var srcBtn = "";
+    if (status && status.phase === "busy") {
+      srcBtn = '<button type="button" class="sub-btn sub-btn--busy" data-cancel-zip="' + nameEsc + '" title="클릭하여 취소">' + escapeHtml(status.label) + "</button>";
+    } else if (status && status.phase === "done") {
+      srcBtn = '<button type="button" class="sub-btn sub-btn--copied" data-api-zip="' + nameEsc + '">완료</button>';
+    } else {
+      srcBtn = '<button type="button" class="sub-btn" data-api-zip="' + nameEsc + '">ZIP</button>';
+    }
+
+    var privItems = assets
+      .map(function (a, i) {
+        var cmd = escapeHtml(buildPrivateAssetCurlCmd(repo, a));
+        var cls = i === 0 ? "sub-btn sub-btn--accent" : "sub-btn";
         return (
           '<li class="subrow">' +
           '<span class="subrow-name" title="' + escapeHtml(a.name) + '">' + escapeHtml(shortAssetName(a.name)) + "</span>" +
           '<span class="subrow-end">' +
           '<span class="row-size">' + escapeHtml(a.size_label || formatSize(a.size)) + "</span>" +
-          '<a class="sub-btn" href="' + escapeHtml(a.url) + '" download>받기</a>' +
+          '<button type="button" class="' + cls + '" data-copy-cmd="' + cmd + '" title="PowerShell(curl.exe) 다운로드 명령 복사">명령 복사</button>' +
           "</span>" +
           "</li>"
         );
       })
       .join("");
-    return '<ul class="sublist">' + items + "</ul>";
+
+    var sourceRow =
+      '<li class="subrow sub-sep">' +
+      '<span class="subrow-name">소스 전체 (' + escapeHtml(repo.default_branch || "main") + ")</span>" +
+      '<span class="subrow-end">' + srcBtn + "</span>" +
+      "</li>";
+
+    return '<ul class="sublist">' + privItems + sourceRow + "</ul>";
   }
 
   function renderRow(repo, idx) {
@@ -540,9 +728,15 @@
 
     var sizeHtml = "";
     var btnHtml = "";
+    var expandable = false;
 
     if (repo.private) {
-      if (status && status.phase === "busy") {
+      if (assets.length > 0) {
+        expandable = true;
+        btnHtml =
+          '<button type="button" class="act-btn act-btn--primary" data-toggle-rel="' + nameEsc + '" aria-expanded="' + (isOpen ? "true" : "false") + '">' +
+          "<span>릴리즈 " + assets.length + "</span>" + ICON_CHEV + "</button>";
+      } else if (status && status.phase === "busy") {
         btnHtml =
           '<button type="button" class="act-btn act-btn--busy" data-cancel-zip="' + nameEsc + '" title="클릭하여 취소">' +
           escapeHtml(status.label) + "</button>";
@@ -554,6 +748,7 @@
         btnHtml = '<button type="button" class="act-btn" data-api-zip="' + nameEsc + '">ZIP</button>';
       }
     } else if (assets.length > 1) {
+      expandable = true;
       btnHtml =
         '<button type="button" class="act-btn act-btn--primary" data-toggle-rel="' + nameEsc + '" aria-expanded="' + (isOpen ? "true" : "false") + '">' +
         "<span>릴리즈 " + assets.length + "</span>" + ICON_CHEV + "</button>";
@@ -577,7 +772,7 @@
       ? '<div class="row-err-msg">' + escapeHtml(status.error) + "</div>"
       : "";
 
-    var subHtml = (!repo.private && assets.length > 1 && isOpen) ? renderSublist(repo) : "";
+    var subHtml = (expandable && isOpen) ? renderSublist(repo) : "";
 
     return (
       '<li class="row' + (isOpen ? " is-open" : "") + (isSelected ? " is-selected" : "") + '" data-idx="' + idx + '" data-repo="' + nameEsc + '">' +
@@ -653,21 +848,28 @@
     var list = getFiltered();
     var repo = list[state.selectedIdx];
     if (!repo) return;
+    var assets = (repo.release && repo.release.assets) || [];
+
     if (repo.private) {
-      if (state.activeDownloads[repo.name]) {
+      if (assets.length > 0) {
+        if (state.expanded[repo.name]) delete state.expanded[repo.name];
+        else state.expanded[repo.name] = true;
+        render();
+      } else if (state.activeDownloads[repo.name]) {
         state.activeDownloads[repo.name].abort();
       } else {
         startPrivateZip(repo.name);
       }
       return;
     }
-    var assets = (repo.release && repo.release.assets) || [];
+
     if (assets.length > 1) {
       if (state.expanded[repo.name]) delete state.expanded[repo.name];
       else state.expanded[repo.name] = true;
       render();
       return;
     }
+
     var href = assets.length === 1 ? assets[0].url : repo.source_zip_url;
     if (href) {
       var a = document.createElement("a");
@@ -694,14 +896,23 @@
       elPatBar.hidden = !open;
       elPatBtn.setAttribute("aria-expanded", open ? "true" : "false");
       setPatErr("");
-      if (open && elPatInput) elPatInput.focus();
+      if (open && !state.token && elPatInput) elPatInput.focus();
     });
   }
 
   if (elPatForm) {
     elPatForm.addEventListener("submit", function (ev) {
       ev.preventDefault();
-      connectPat(elPatInput ? elPatInput.value : "", !!(elPatRemember && elPatRemember.checked));
+      connectPat(elPatInput ? elPatInput.value : "", !!(elPatRemember && elPatRemember.checked), false);
+    });
+  }
+
+  if (elPatRefreshBtn) {
+    elPatRefreshBtn.addEventListener("click", function () {
+      if (!state.token) return;
+      var keep = false;
+      try { keep = !!sessionStorage.getItem(STORAGE_KEY); } catch (_) {}
+      connectPat(state.token, keep, true);
     });
   }
 
@@ -715,6 +926,22 @@
       if (rowEl) {
         var idx = parseInt(rowEl.getAttribute("data-idx"), 10);
         if (!isNaN(idx)) state.selectedIdx = idx;
+      }
+
+      var copyBtn = ev.target.closest("[data-copy-cmd]");
+      if (copyBtn) {
+        var cmd = copyBtn.getAttribute("data-copy-cmd");
+        copyText(cmd).then(function () {
+          copyBtn.textContent = "복사됨";
+          copyBtn.classList.add("sub-btn--copied");
+          announce("PowerShell 다운로드 명령을 복사했습니다.");
+          clearTimeout(copyBtn._t);
+          copyBtn._t = setTimeout(function () {
+            copyBtn.textContent = "명령 복사";
+            copyBtn.classList.remove("sub-btn--copied");
+          }, 1600);
+        });
+        return;
       }
 
       var cancelBtn = ev.target.closest("[data-cancel-zip]");
@@ -742,8 +969,8 @@
       if (rowEl && !ev.target.closest("a, button")) {
         var name = rowEl.getAttribute("data-repo");
         var repo = findRepo(name);
-        var assets = repo && !repo.private && repo.release && repo.release.assets;
-        if (assets && assets.length > 1) {
+        var assets = repo && repo.release && repo.release.assets;
+        if (assets && (repo.private ? assets.length > 0 : assets.length > 1)) {
           if (state.expanded[name]) delete state.expanded[name];
           else state.expanded[name] = true;
         }
@@ -803,8 +1030,11 @@
     elSearch.focus();
   }
 
-  try {
-    var saved = sessionStorage.getItem(STORAGE_KEY);
-    if (saved) connectPat(saved, true);
-  } catch (_) {}
+  var saved = "";
+  try { saved = sessionStorage.getItem(STORAGE_KEY) || ""; } catch (_) {}
+  if (saved) {
+    connectPat(saved, true, false);
+  } else {
+    refreshPublicLive();
+  }
 })();

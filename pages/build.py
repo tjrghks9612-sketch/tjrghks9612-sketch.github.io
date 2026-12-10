@@ -842,15 +842,52 @@ def render_html(catalog: dict[str, Any]) -> str:
       background: var(--bg-active);
     }}
 
-    .subrow:first-child .sub-btn {{
+    .sub-btn--accent {{
       background: var(--accent);
       border-color: var(--accent);
       color: #FFFFFF;
     }}
 
-    .subrow:first-child .sub-btn:hover {{
+    .sub-btn--accent:hover {{
       background: var(--accent-hover);
       border-color: var(--accent-hover);
+    }}
+
+    .sub-btn--copied {{
+      border-color: var(--ok);
+      color: var(--ok);
+    }}
+
+    .sub-btn--busy {{
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      border-color: var(--accent);
+      color: var(--accent);
+    }}
+
+    .sub-sep {{
+      margin-top: 4px;
+      padding-top: 4px;
+      border-top: 1px solid var(--hairline);
+    }}
+
+    .pat-connected-row {{
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }}
+
+    .pat-connected-info {{
+      font-size: 13px;
+      color: var(--ink-2);
+    }}
+
+    .pat-connected-actions {{
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
     }}
 
     .row-err-msg {{
@@ -998,25 +1035,33 @@ def render_html(catalog: dict[str, Any]) -> str:
       </div>
 
       <div id="pat-bar" class="pat-bar" hidden>
-        <form id="pat-form" class="pat-row" autocomplete="off">
-          <input
-            type="password"
-            id="pat-input"
-            class="pat-input"
-            placeholder="github_pat_... / ghp_..."
-            aria-label="GitHub Personal Access Token"
-            spellcheck="false"
-            required
-          >
-          <button type="submit" id="pat-submit" class="act-btn act-btn--primary">연결</button>
-          <button type="button" id="pat-lock-btn" class="act-btn" hidden>잠금</button>
-        </form>
-        <div class="pat-sub">
-          <label class="pat-check">
-            <input type="checkbox" id="pat-remember">
-            <span>이 탭에서만 유지</span>
-          </label>
-          <span>Fine-grained PAT: Contents · Metadata (Read-only)</span>
+        <div id="pat-locked-view">
+          <form id="pat-form" class="pat-row" autocomplete="off">
+            <input
+              type="password"
+              id="pat-input"
+              class="pat-input"
+              placeholder="github_pat_... / ghp_..."
+              aria-label="GitHub Personal Access Token"
+              spellcheck="false"
+              required
+            >
+            <button type="submit" id="pat-submit" class="act-btn act-btn--primary">연결</button>
+          </form>
+          <div class="pat-sub">
+            <label class="pat-check">
+              <input type="checkbox" id="pat-remember">
+              <span>이 탭에서만 유지</span>
+            </label>
+            <span>Fine-grained PAT: Contents · Metadata (Read-only)</span>
+          </div>
+        </div>
+        <div id="pat-unlocked-view" class="pat-connected-row" hidden>
+          <span id="pat-connected-info" class="pat-connected-info">비공개 저장소 연결됨</span>
+          <div class="pat-connected-actions">
+            <button type="button" id="pat-refresh-btn" class="act-btn">새로고침</button>
+            <button type="button" id="pat-lock-btn" class="act-btn">잠금</button>
+          </div>
         </div>
         <p id="pat-err" class="pat-err" role="alert" hidden></p>
       </div>
