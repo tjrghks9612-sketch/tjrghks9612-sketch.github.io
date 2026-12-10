@@ -824,6 +824,9 @@
     if (!elList || !elEmpty) return;
     if (!list.length) {
       elList.innerHTML = "";
+      elEmpty.textContent = (!state.token && !state.repos.length)
+        ? "공개 프로젝트가 없습니다. 상단 PAT를 연결해 주세요."
+        : "일치하는 프로젝트가 없습니다.";
       elEmpty.hidden = false;
       return;
     }
