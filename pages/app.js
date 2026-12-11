@@ -247,18 +247,19 @@
 
   function buildPrivateAssetCurlCmd(repo, asset, token) {
     var apiUrl = API_BASE + "/repos/" + repo.owner + "/" + repo.name + "/releases/assets/" + asset.id;
-    var safeFile = String(asset.name || "asset.bin").replace(/"/g, "");
-    var safeToken = String(token || "").trim().replace(/"/g, "");
+    var safeFile = String(asset.name || "asset.bin").replace(/["$`]/g, "");
+    var outPath = "$HOME\\Downloads\\" + safeFile;
+    var safeToken = String(token || "").trim().replace(/["$`]/g, "");
     if (safeToken) {
       return (
-        'curl.exe --ssl-no-revoke -fSL -H "Authorization: Bearer ' + safeToken + '" ' +
-        '-H "Accept: application/octet-stream" -o "' + safeFile + '" "' + apiUrl + '"'
+        'curl.exe --ssl-no-revoke --create-dirs -fSL -H "Authorization: Bearer ' + safeToken + '" ' +
+        '-H "Accept: application/octet-stream" -o "' + outPath + '" "' + apiUrl + '"'
       );
     }
     return (
       "$p = [Net.NetworkCredential]::new('', (Read-Host 'GitHub PAT' -AsSecureString)).Password.Trim(); " +
-      'curl.exe --ssl-no-revoke -fSL -H "Authorization: Bearer $p" -H "Accept: application/octet-stream" ' +
-      '-o "' + safeFile + '" "' + apiUrl + '"'
+      'curl.exe --ssl-no-revoke --create-dirs -fSL -H "Authorization: Bearer $p" -H "Accept: application/octet-stream" ' +
+      '-o "' + outPath + '" "' + apiUrl + '"'
     );
   }
 
