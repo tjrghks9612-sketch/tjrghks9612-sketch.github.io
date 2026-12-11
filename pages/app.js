@@ -245,9 +245,16 @@
     setTimeout(function () { URL.revokeObjectURL(url); }, 30000);
   }
 
-  function buildPrivateAssetCurlCmd(repo, asset) {
+  function buildPrivateAssetCurlCmd(repo, asset, token) {
     var apiUrl = API_BASE + "/repos/" + repo.owner + "/" + repo.name + "/releases/assets/" + asset.id;
     var safeFile = String(asset.name || "asset.bin").replace(/"/g, "");
+    var safeToken = String(token || "").trim().replace(/"/g, "");
+    if (safeToken) {
+      return (
+        'curl.exe --ssl-no-revoke -fSL -H "Authorization: Bearer ' + safeToken + '" ' +
+        '-H "Accept: application/octet-stream" -o "' + safeFile + '" "' + apiUrl + '"'
+      );
+    }
     return (
       "$p = [Net.NetworkCredential]::new('', (Read-Host 'GitHub PAT' -AsSecureString)).Password.Trim(); " +
       'curl.exe --ssl-no-revoke -fSL -H "Authorization: Bearer $p" -H "Accept: application/octet-stream" ' +
@@ -718,14 +725,13 @@
 
     var privItems = assets
       .map(function (a, i) {
-        var cmd = escapeHtml(buildPrivateAssetCurlCmd(repo, a));
         var cls = i === 0 ? "sub-btn sub-btn--accent" : "sub-btn";
         return (
           '<li class="subrow">' +
           '<span class="subrow-name" title="' + escapeHtml(a.name) + '">' + escapeHtml(shortAssetName(a.name)) + "</span>" +
           '<span class="subrow-end">' +
           '<span class="row-size">' + escapeHtml(a.size_label || formatSize(a.size)) + "</span>" +
-          '<button type="button" class="' + cls + '" data-copy-cmd="' + cmd + '" title="PowerShell(curl.exe) 다운로드 명령 복사">명령 복사</button>' +
+          '<button type="button" class="' + cls + '" data-copy-repo="' + nameEsc + '" data-copy-asset="' + escapeHtml(String(a.id)) + '" title="현재 PAT 포함 curl.exe 다운로드 명령 복사">명령 복사</button>' +
           "</span>" +
           "</li>"
         );
@@ -961,13 +967,21 @@
         if (!isNaN(idx)) state.selectedIdx = idx;
       }
 
-      var copyBtn = ev.target.closest("[data-copy-cmd]");
+      var copyBtn = ev.target.closest("[data-copy-asset]");
       if (copyBtn) {
-        var cmd = copyBtn.getAttribute("data-copy-cmd");
+        var repoObj = findRepo(copyBtn.getAttribute("data-copy-repo"));
+        var assetId = copyBtn.getAttribute("data-copy-asset");
+        var relAssets = (repoObj && repoObj.release && repoObj.release.assets) || [];
+        var assetObj = null;
+        for (var ai = 0; ai < relAssets.length; ai++) {
+          if (String(relAssets[ai].id) === assetId) { assetObj = relAssets[ai]; break; }
+        }
+        if (!repoObj || !assetObj) return;
+        var cmd = buildPrivateAssetCurlCmd(repoObj, assetObj, state.token);
         copyText(cmd).then(function () {
           copyBtn.textContent = "복사됨";
           copyBtn.classList.add("sub-btn--copied");
-          announce("PowerShell 다운로드 명령을 복사했습니다.");
+          announce("다운로드 명령을 복사했습니다.");
           clearTimeout(copyBtn._t);
           copyBtn._t = setTimeout(function () {
             copyBtn.textContent = "명령 복사";
