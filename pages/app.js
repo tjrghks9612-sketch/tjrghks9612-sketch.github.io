@@ -249,8 +249,8 @@
     var apiUrl = API_BASE + "/repos/" + repo.owner + "/" + repo.name + "/releases/assets/" + asset.id;
     var safeFile = String(asset.name || "asset.bin").replace(/"/g, "");
     return (
-      "$p = [Net.NetworkCredential]::new('', (Read-Host 'GitHub PAT' -AsSecureString)).Password; " +
-      'curl.exe -fSL -H "Authorization: Bearer $p" -H "Accept: application/octet-stream" ' +
+      "$p = [Net.NetworkCredential]::new('', (Read-Host 'GitHub PAT' -AsSecureString)).Password.Trim(); " +
+      'curl.exe --ssl-no-revoke -fSL -H "Authorization: Bearer $p" -H "Accept: application/octet-stream" ' +
       '-o "' + safeFile + '" "' + apiUrl + '"'
     );
   }
